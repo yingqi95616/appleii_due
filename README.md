@@ -28,7 +28,7 @@ reference, see [TECHNICAL.md](TECHNICAL.md).
 | Mixed modes | Yes | Yes |
 | Disk II | SD card `.dsk`/`.po`/`.nib`, two drives | In-memory `.dsk`/`.po`/`.nib`, two drives |
 | Keyboard | USB Host via `KeyboardController` | X11 keyboard or raw terminal |
-| Speaker | GPIO pin toggle | State toggle only (no audio output) |
+| Speaker | GPIO pin toggle | Timestamped $C030 toggles synthesized to ALSA/PulseAudio |
 | Joystick / buttons | Analog joysticks + 3 buttons | Not mapped to host input |
 | Disk write-back | Partial/incomplete (`drivesave()` broken) | In-memory only; not saved to host |
 | Z80 SoftCard | Incomplete stubs | Not implemented |
@@ -71,6 +71,8 @@ test_ram/
         ├── cpu6502.rs        6502 CPU core
         ├── machine.rs        Apple II memory map, soft switches, peripherals
         ├── video.rs          560×192 text/lores/hires framebuffer
+        ├── sound.rs          Speaker toggle synthesis (ALSA / PulseAudio output)
+        ├── pulse.rs          Minimal PulseAudio native-protocol playback client
         ├── disk.rs           Disk II controller and 6-and-2 nibble conversion
         ├── x11_frontend.rs   pixel-accurate X11 window via x11rb
         ├── terminal.rs       raw terminal/pseudo-TTY handling
@@ -241,8 +243,10 @@ above.
 
 - **Z80 SoftCard:** not implemented. The Due sketch has incomplete stubs and the
   Rust port leaves slot 4 empty.
-- **Audio:** Due toggles speaker pin 8 directly; Rust tracks toggles but does
-  not emit sound.
+- **Audio:** Due toggles speaker pin 8 directly; Rust mirrors the same
+  `$C030` toggles and synthesizes them at 44.1 kHz to ALSA, with a built-in
+  PulseAudio native-protocol fallback for systems (such as WSLg) where no ALSA
+  card is available.
 - **Disk write-back:** Due's `drivesave()` is incomplete and never called; Rust
   keeps disk writes in memory only.
 - **Joystick/buttons:** Due reads analog joysticks and buttons; Rust has no

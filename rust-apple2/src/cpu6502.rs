@@ -226,9 +226,10 @@ impl Cpu6502 {
         let mut total = 0i64;
         while self.clockgoal > 0 {
             let op = self.fetch(m);
+            let c = TICKTABLE[op as usize] as i64;
+            m.cycles = m.cycles.wrapping_add(c as u64);
             self.p |= FLAG_CONSTANT;
             self.step(op, m);
-            let c = TICKTABLE[op as usize] as i64;
             self.clockgoal -= c;
             total += c;
         }

@@ -2,6 +2,8 @@ mod cpu6502;
 mod disk;
 mod generated;
 mod machine;
+mod pulse;
+mod sound;
 mod terminal;
 mod video;
 mod x11_frontend;
@@ -181,8 +183,9 @@ fn handle_input(machine: &mut Machine, cpu: &mut Cpu6502, buf: &[u8], quit: &mut
 }
 
 fn run_interactive(machine: &mut Machine, cpu: &mut Cpu6502, max_frames: Option<u64>) -> io::Result<()> {
-    cpu.reset(machine);
     let term = RawTerminal::new()?;
+    machine.enable_sound();
+    cpu.reset(machine);
     let mut stdout = io::stdout();
     let mut last_frame = String::new();
     let mut input = [0u8; 128];
@@ -199,6 +202,7 @@ fn run_interactive(machine: &mut Machine, cpu: &mut Cpu6502, max_frames: Option<
 
         // Apple II ~1.023 MHz / 60 Hz = ~17030 cycles per frame.
         cpu.exec(machine, 17030);
+        machine.render_sound();
         frame += 1;
 
         // Redraw at ~15 FPS; the Apple II text flashing toggles slowly.
@@ -236,8 +240,9 @@ fn run_x11(
     max_frames: Option<u64>,
     scale: u32,
 ) -> Result<(), String> {
-    cpu.reset(machine);
     let mut frontend = X11Frontend::new("apple2-rs", scale)?;
+    machine.enable_sound();
+    cpu.reset(machine);
     let mut last_frame: Vec<video::Rgb> = Vec::new();
     let mut quit = false;
     let mut frame: u64 = 0;
@@ -249,6 +254,7 @@ fn run_x11(
             quit = true;
         }
         cpu.exec(machine, 17030);
+        machine.render_sound();
         frame += 1;
 
         if frame % 2 == 0 {

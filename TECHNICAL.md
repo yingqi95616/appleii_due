@@ -630,9 +630,19 @@ Both versions implement the same conversion from `disk.ino`:
     4th frame (~15 FPS), CPU still runs 60 Hz.
 - **Headless:** runs N cycles in chunks of up to 1,000,000, prints a plain-text
   screen snapshot and final CPU registers.
-- **No host sound/joystick/buttons yet.** `speaker_state` and
-  `speaker_toggles` are maintained in `Machine`; paddles default to centered
-  timeouts `[128; 4]`; buttons remain false.
+- **Sound (`sound.rs`, `pulse.rs`):** `$C030` accesses toggle `speaker_state`
+  exactly like `sound.ino`, timestamped by a monotonic CPU cycle counter
+  maintained in the 6502 `exec` loop. Interactive frontends enable an audio
+  output thread and render the speaker timeline once per 60 Hz frame at
+  44.1 kHz using box-filter averaging for anti-aliasing and a one-pole
+  DC-blocking high-pass filter. Output tries ALSA first (dynamically loaded
+  `libasound.so.2`) and falls back to a minimal PulseAudio native-protocol
+  client over the Unix socket (`pulse.rs`), which works on WSLg and desktops
+  without an ALSA card. The Pulse client keeps stream lifetime short (opened
+  on demand, closed shortly after sound stops) to avoid WSLg's RDP sink
+  latency buildup, and resynchronizes after underflows.
+- **No host joystick/buttons yet.** Paddles default to centered timeouts
+  `[128; 4]`; buttons remain false.
 
 ---
 
@@ -693,6 +703,8 @@ Both versions implement the same conversion from `disk.ino`:
 | `src/main.rs` | CLI parsing, disk loading, headless/terminal/X11 loops, input mapping | `Options`, `USAGE`, `run_headless`, `handle_input`, `run_interactive`, `run_x11` |
 | `src/cpu6502.rs` | 6502 interpreter and flags | `Cpu6502`, `decode()` 151 official opcodes, `exec()`, `adc/sbc`, stack helpers |
 | `src/machine.rs` | Apple II bus and peripherals | `Machine`, `Bank`, `read/write`, `read_io/write_io`, display latches, language card, disk, paddles, speaker |
+| `src/sound.rs` | Speaker audio output | `Sound` toggle queue, waveform synthesis, audio worker thread |
+| `src/pulse.rs` | PulseAudio fallback | Minimal native-protocol playback client over the PulseAudio Unix socket |
 | `src/video.rs` | 560×192 framebuffer, terminal cell renderer, ANSI output | `render_framebuffer()`, `DOUBLE_7_BITS`, `ARTIFACT_LUT`, `draw_text/lores/hires`, `render_cells`, `screen_text`, `render_ansi` |
 | `src/disk.rs` | Disk II and image conversion | `Drive`, `DiskII`, `convert_dsk_to_nib()`, tests for DOS/ProDOS round trip |
 | `src/x11_frontend.rs` | X11 window and events | `X11Frontend::new/present/poll_events`, pixel mask encoding, key mapping |
@@ -904,8 +916,10 @@ To finish SoftCard emulation in the Rust port:
 
 ### 14.2 Other desired features
 
-- **Audio:** synthesize speaker toggles at sample rate (e.g. ALSA/Pulse or
-  pure `/dev/dsp`/pipe) with one-pole filtering; Due could use DAC/PWM/timer.
+- **Audio:** speaker toggles are now synthesized to 44.1 kHz output in
+  `sound.rs` (ALSA with PulseAudio fallback); optional additions include
+  selectable audio devices, volume control, and a more detailed speaker
+  filter; Due could use DAC/PWM/timer.
 - **Host input:** map gamepad axes/buttons in Rust; initialize button2/3 on
   Due; add joystick reads in `Machine`.
 - **Disk write-back:** implement `.dsk`/`.po` encode from nibble buffer and

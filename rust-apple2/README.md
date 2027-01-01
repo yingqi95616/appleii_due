@@ -71,6 +71,7 @@ cargo test
 |---|---|---|
 | `cpu6502.ino` | `src/cpu6502.rs` | Official 6502 opcodes, flags, decimal mode, cycle table from the sketch |
 | `cpu6502.ino` I/O | `src/machine.rs` | RAM, ROM, Language Card, keyboard, speaker, display switches, paddles/buttons |
+| `sound.ino` | `src/sound.rs` | Speaker pin toggle synthesis at 44.1 kHz (ALSA, or PulseAudio fallback via `src/pulse.rs`) |
 | `disk.ino` / `disk.h` | `src/disk.rs` | Disk II controller, drive stepping, 6-and-2 `.dsk`/`.po` conversion, raw `.nib` |
 | `video.ino` | `src/video.rs` | Text, lo-res, mixed, hi-res; 560x192 framebuffer with artifact-color decoding |
 | `../AppleFont.c` | `src/generated.rs` (`APPLE_FONT`) | 7x8 text glyphs for the pixel framebuffer |
@@ -81,8 +82,12 @@ cargo test
 
 - **Z80 SoftCard** is not implemented (the Arduino code only had incomplete
   stubs; the `Z80_ADDR` slot returns empty).
-- **Sound**: speaker accesses toggle the emulated speaker state, but the
-  terminal frontend does not output audio.
+- **Sound**: `$C030` accesses toggle the speaker just like `sound.ino` on the
+  Due, and the toggle timeline is synthesized to 44.1 kHz audio. Output tries
+  ALSA first (loaded dynamically via `dlopen`) and falls back to a minimal
+  PulseAudio native-protocol client, so it also works on WSLg and systems
+  without an ALSA card. Pulse streams are opened lazily per sound burst to
+  avoid WSLg RDP-sink latency accumulation. Headless runs stay silent.
 - **Joysticks/buttons**: no host gamepad support yet; paddle timeouts default
   to centered values and buttons are unpressed.
 - **Disk write-back**: in-memory nibble writes are tracked as `changed`, but

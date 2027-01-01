@@ -5,6 +5,7 @@
 
 use crate::disk::DiskII;
 use crate::generated::{DISKII_ROM, ROM};
+use crate::sound::Sound;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Bank {
@@ -39,6 +40,10 @@ pub struct Machine {
     // Speaker state (the Arduino toggles pin 8).
     pub speaker_state: bool,
     pub speaker_toggles: u64,
+    pub sound: Sound,
+
+    // Monotonic CPU cycle clock, used to timestamp speaker transitions.
+    pub cycles: u64,
 }
 
 impl Machine {
@@ -62,7 +67,19 @@ impl Machine {
             paddle_timeouts: [128; 4],
             speaker_state: true,
             speaker_toggles: 0,
+            sound: Sound::new(),
+            cycles: 0,
         }
+    }
+
+    /// Enable host audio output (called by interactive frontends).
+    pub fn enable_sound(&mut self) {
+        self.sound.enable(self.cycles, self.speaker_state);
+    }
+
+    /// Synthesize and queue audio for all cycles executed so far.
+    pub fn render_sound(&mut self) {
+        self.sound.render(self.cycles);
     }
 
     #[allow(dead_code)]
@@ -324,6 +341,7 @@ impl Machine {
     pub fn speaker_toggle(&mut self) {
         self.speaker_state = !self.speaker_state;
         self.speaker_toggles = self.speaker_toggles.wrapping_add(1);
+        self.sound.toggle(self.cycles, self.speaker_state);
     }
 }
 
