@@ -18,7 +18,9 @@ size (vertically doubled for correct aspect ratio).
 
 ```sh
 cd rust-apple2
-cargo build --release
+
+# Build release binary and copy it to ./apple2-rs
+./build.sh
 
 # Opens an X11 window when DISPLAY is available; falls back to ANSI terminal
 cargo run --release

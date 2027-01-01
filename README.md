@@ -110,7 +110,8 @@ Build from source:
 
 ```sh
 cd rust-apple2
-cargo build --release
+./build.sh          # release build -> ./apple2-rs
+./build.sh --test   # run cargo test, then build
 cargo test
 ```
 
