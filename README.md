@@ -194,6 +194,7 @@ Required Arduino libraries:
 | Backspace | Apple II left-arrow (`$88`) |
 | Left / Right arrows | Apple II left/right arrow (`$88` / `$95`) |
 | Escape | Apple II Esc (`$9B`) |
+| **F2** | Toggle green monochrome monitor mode |
 | **F12** | Apple II soft reset (`$03F2` vector) |
 | **Ctrl+]** | Quit and restore terminal / close window |
 | X11 window close | Quit |

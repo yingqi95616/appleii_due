@@ -49,6 +49,7 @@ Options:
 Interactive keys:
   Type to send Apple II keys; Return and Backspace work normally.
   Left/Right arrows map to Apple II left/right arrow.
+  F2 toggles green monochrome monitor mode.
   Ctrl-] quits.  F12 performs an Apple II soft reset.
   In the X11 window, closing the window also quits.
 
@@ -149,14 +150,17 @@ fn handle_input(machine: &mut Machine, cpu: &mut Cpu6502, buf: &[u8], quit: &mut
                         j += 1;
                     }
                     if j < buf.len() {
+                        let seq = &buf[i + 2..=j];
                         if buf[i + 1] == b'[' {
-                            let seq = &buf[i + 2..=j];
                             match seq {
-                                b"24~" => cpu.soft_reset(machine), // F12 -> soft reset
-                                b"D" => machine.set_key(0x08),     // Apple left arrow -> $88
-                                b"C" => machine.set_key(0x15),     // Apple right arrow -> $95
+                                b"12~" => machine.toggle_monitor(), // F2 -> green monitor
+                                b"24~" => cpu.soft_reset(machine),  // F12 -> soft reset
+                                b"D" => machine.set_key(0x08),      // Apple left arrow -> $88
+                                b"C" => machine.set_key(0x15),      // Apple right arrow -> $95
                                 _ => {}
                             }
+                        } else if buf[i + 1] == b'O' && seq == b"Q" {
+                            machine.toggle_monitor(); // F2 (SS3 form)
                         }
                         i = j + 1;
                         continue;

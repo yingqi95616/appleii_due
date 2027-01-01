@@ -58,6 +58,7 @@ cargo test
 - Backspace sends Apple II left-arrow (`$88`).
 - Left/Right arrows map to Apple II left/right arrow.
 - **Ctrl+]** quits and restores the terminal; closing the X11 window also quits.
+- **F2** toggles a green monochrome monitor rendering mode.
 - **F12** performs an Apple II soft reset (`softreset()` via the `$03F2` vector, matching the original Arduino sketch).
 - The X11 window displays the full 560 x 192 framebuffer (scaled 2x by default,
   1120 x 768), including text, lo-res, hi-res, and mixed modes.

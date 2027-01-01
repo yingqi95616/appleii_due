@@ -338,15 +338,17 @@ impl Pulse {
         }
     }
 
-    /// Queue PCM and send whatever the server has room for.
+    /// Queue PCM; the caller pumps to send whatever the server has room for.
     pub fn play(&mut self, samples: &[i16]) -> bool {
         if self.dead {
             return false;
         }
+        self.pending.reserve(samples.len() * 2);
         for &sample in samples {
-            self.pending.extend_from_slice(&sample.to_le_bytes());
+            let bytes = sample.to_le_bytes();
+            self.pending.extend_from_slice(&bytes);
         }
-        self.pump()
+        true
     }
 
     /// Drain server flow-control messages and send queued PCM as requested.

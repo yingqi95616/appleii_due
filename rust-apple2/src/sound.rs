@@ -12,7 +12,7 @@
 //! ALSA card still play the emulated beep without extra build dependencies.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -97,7 +97,7 @@ impl Sound {
             return;
         }
         let target = cycle as f64;
-        let mut samples = Vec::new();
+        let mut samples = Vec::with_capacity(736);
         while self.next_sample_cycle + CYCLES_PER_SAMPLE <= target {
             samples.push(self.next_sample());
         }
@@ -164,6 +164,9 @@ struct AudioOutput {
 /// so short-lived streams are both lower latency and more reliable there.
 struct PulseLazy {
     stream: Option<crate::pulse::Pulse>,
+    // Previous stream kept briefly while its already-queued tail plays out,
+    // so rotating a long-lived stream does not clip or drop audio frames.
+    retiring: Option<(crate::pulse::Pulse, Instant)>,
     opened_at: Instant,
     last_sound: Instant,
 }
@@ -173,6 +176,7 @@ impl PulseLazy {
         let now = Instant::now();
         Self {
             stream: None,
+            retiring: None,
             opened_at: now,
             last_sound: now,
         }
@@ -204,22 +208,42 @@ impl PulseLazy {
     }
 
     fn pump(&mut self) -> bool {
+        if let Some((pulse, since)) = &mut self.retiring {
+            if since.elapsed() > Duration::from_millis(80) || !pulse.pump() {
+                self.retiring = None;
+            }
+        }
+
         if let Some(pulse) = &mut self.stream {
             if !pulse.pump() {
                 self.stream = None;
                 return true;
             }
-            if self.last_sound.elapsed() > Duration::from_millis(150)
-                || self.opened_at.elapsed() > Duration::from_millis(500)
-            {
+            if self.last_sound.elapsed() > Duration::from_millis(150) {
+                // Idle: trailing zero frames have already flushed the tail.
                 pulse.finish();
                 self.stream = None;
+                return true;
+            }
+            if self.opened_at.elapsed() > Duration::from_millis(500) {
+                // Rotate before WSLg's RDP sink builds up latency, but keep
+                // the old stream alive briefly so queued audio finishes.
+                if let Some(old) = self.stream.take() {
+                    if let Some((mut previous, _)) = self.retiring.take() {
+                        previous.finish();
+                    }
+                    self.retiring = Some((old, Instant::now()));
+                }
             }
         }
         true
     }
 
     fn finish(&mut self) {
+        if let Some((pulse, _)) = &mut self.retiring {
+            pulse.finish();
+        }
+        self.retiring = None;
         if let Some(pulse) = &mut self.stream {
             pulse.finish();
         }
@@ -287,22 +311,18 @@ impl Backend {
 
 impl AudioOutput {
     fn open() -> Option<Self> {
-        let (tx, rx) = mpsc::sync_channel::<Vec<i16>>(8);
+        // A generous queue absorbs transient audio-thread stalls (stream
+        // open/rotation, brief socket backpressure) without dropping frames.
+        let (tx, rx) = mpsc::sync_channel::<Vec<i16>>(32);
         let (ready_tx, ready_rx) = mpsc::channel::<bool>();
         let handle = thread::Builder::new()
             .name("apple2-audio".into())
             .spawn(move || match Backend::open() {
                 Ok(mut backend) => {
                     let _ = ready_tx.send(true);
-                    loop {
-                        match rx.recv_timeout(Duration::from_millis(5)) {
-                            Ok(buf) => {
-                                if !backend.play(&buf) {
-                                    break;
-                                }
-                            }
-                            Err(RecvTimeoutError::Timeout) => {}
-                            Err(RecvTimeoutError::Disconnected) => break,
+                    while let Ok(buf) = rx.recv() {
+                        if !backend.play(&buf) {
+                            break;
                         }
                         if !backend.pump() {
                             break;

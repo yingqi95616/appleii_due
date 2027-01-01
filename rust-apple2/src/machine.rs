@@ -29,6 +29,7 @@ pub struct Machine {
     pub mixed_mode: bool,
     pub page2: bool,
     pub hires: bool,
+    pub monitor_mode: MonitorMode,
 
     // Game I/O.
     pub button1: bool,
@@ -60,6 +61,7 @@ impl Machine {
             mixed_mode: true,
             page2: false,
             hires: false,
+            monitor_mode: MonitorMode::Color,
             button1: false,
             button2: false,
             button3: false,
@@ -90,6 +92,13 @@ impl Machine {
     pub fn set_key(&mut self, code: u8) {
         // Host input supplies the Apple II key code with bit 7 set.
         self.curkey = code | 0x80;
+    }
+
+    pub fn toggle_monitor(&mut self) {
+        self.monitor_mode = match self.monitor_mode {
+            MonitorMode::Color => MonitorMode::Green,
+            MonitorMode::Green => MonitorMode::Color,
+        };
     }
 
     pub fn display_mode(&self) -> DisplayMode {
@@ -343,6 +352,12 @@ impl Machine {
         self.speaker_toggles = self.speaker_toggles.wrapping_add(1);
         self.sound.toggle(self.cycles, self.speaker_state);
     }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum MonitorMode {
+    Color,
+    Green,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]

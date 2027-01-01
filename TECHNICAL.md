@@ -613,6 +613,7 @@ Both versions implement the same conversion from `disk.ino`:
   - Return (`$0D`), Backspace (`$08` → left arrow `$88`), Escape (`$1B`)
   - arrow keys: Left → `$88`, Right → `$95`
   - Ctrl+letter → Apple control code (`ascii & 0x1F`)
+  - F2 (`XK_F2 = 0xFFBF`) → toggle green monochrome monitor mode
   - F12 (`XK_F12 = 0xFFC9`) → `cpu.soft_reset(machine)`
   - Ctrl+] → quit
   - WM_DELETE_WINDOW / DestroyNotify → quit
@@ -623,8 +624,9 @@ Both versions implement the same conversion from `disk.ino`:
 - **Terminal (`terminal.rs` + `main.rs`):**
   - Raw POSIX termios via `libc`: disables ICANON/ECHO/ISIG/IEXTEN/IXON,
     uses VMIN=0/VTIME=0 nonblocking reads, alternate screen + hidden cursor.
-  - Parses ANSI CSI/SS3 sequences: Left/Right arrows and F12 (`ESC [ 2 4 ~`);
-    other sequences ignored; standalone ESC sent as Apple ESC (`$9B`).
+  - Parses ANSI CSI/SS3 sequences: Left/Right arrows, F2 green monitor toggle
+    (`ESC [ 1 2 ~` / `ESC O Q`), and F12 (`ESC [ 2 4 ~`); other sequences
+    ignored; standalone ESC sent as Apple ESC (`$9B`).
   - Ctrl+] quits and restores termios.
   - Renders 40×24 ANSI truecolor frames; redraws only when changed, every
     4th frame (~15 FPS), CPU still runs 60 Hz.

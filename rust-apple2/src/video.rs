@@ -12,7 +12,7 @@
 use std::fmt::Write;
 
 use crate::generated::{APPLE_FONT, ARTIFACT_LUT};
-use crate::machine::{DisplayMode, Machine};
+use crate::machine::{DisplayMode, Machine, MonitorMode};
 
 pub const COLS: usize = 40;
 pub const ROWS: usize = 24;
@@ -57,6 +57,26 @@ pub const APPLE_COLORS: [Rgb; 16] = [
 
 const WHITE: Rgb = [255, 255, 255];
 const BLACK_RGB: Rgb = [0, 0, 0];
+
+fn luma(rgb: Rgb) -> u8 {
+    ((rgb[0] as u32 * 30 + rgb[1] as u32 * 59 + rgb[2] as u32 * 11) / 100) as u8
+}
+
+fn green_phosphor(rgb: Rgb) -> Rgb {
+    let l = luma(rgb);
+    [
+        (l as u32 * 72 / 255) as u8,
+        l,
+        (l as u32 * 96 / 255) as u8,
+    ]
+}
+
+fn display_color(m: &Machine, rgb: Rgb) -> Rgb {
+    match m.monitor_mode {
+        MonitorMode::Color => rgb,
+        MonitorMode::Green => green_phosphor(rgb),
+    }
+}
 
 pub fn text_addr(page2: bool, row: usize, col: usize) -> usize {
     let base = if page2 { 0x800 } else { 0x400 };
@@ -222,8 +242,7 @@ fn draw_hires(m: &Machine, fb: &mut [Rgb], row_start: usize, row_end: usize) {
     }
 }
 
-/// Render the complete Apple II display into a 560 x 192 RGB framebuffer.
-pub fn render_framebuffer(m: &Machine, flash_on: bool) -> Vec<Rgb> {
+fn render_framebuffer_color(m: &Machine, flash_on: bool) -> Vec<Rgb> {
     let mut fb = vec![BLACK_RGB; FB_W * FB_H];
     match m.display_mode() {
         DisplayMode::Text => draw_text(m, &mut fb, 0, ROWS, flash_on),
@@ -236,6 +255,17 @@ pub fn render_framebuffer(m: &Machine, flash_on: bool) -> Vec<Rgb> {
         DisplayMode::MixedHiRes => {
             draw_hires(m, &mut fb, 0, 20);
             draw_text(m, &mut fb, 20, ROWS, flash_on);
+        }
+    }
+    fb
+}
+
+/// Render the complete Apple II display into a 560 x 192 RGB framebuffer.
+pub fn render_framebuffer(m: &Machine, flash_on: bool) -> Vec<Rgb> {
+    let mut fb = render_framebuffer_color(m, flash_on);
+    if m.monitor_mode == MonitorMode::Green {
+        for pixel in &mut fb {
+            *pixel = green_phosphor(*pixel);
         }
     }
     fb
@@ -274,7 +304,10 @@ fn fill_text(m: &Machine, cells: &mut [Cell], row_start: usize, row_end: usize, 
     for row in row_start..row_end {
         for col in 0..COLS {
             let byte = m.ram[text_addr(m.page2, row, col)];
-            cells[row * COLS + col] = text_cell(byte, flash_on);
+            let mut cell = text_cell(byte, flash_on);
+            cell.fg = display_color(m, cell.fg);
+            cell.bg = display_color(m, cell.bg);
+            cells[row * COLS + col] = cell;
         }
     }
 }
@@ -287,8 +320,8 @@ fn fill_lores(m: &Machine, cells: &mut [Cell], row_start: usize, row_end: usize)
             let bottom = (byte >> 4) as usize;
             cells[row * COLS + col] = Cell {
                 ch: '▀',
-                fg: APPLE_COLORS[top],
-                bg: APPLE_COLORS[bottom],
+                fg: display_color(m, APPLE_COLORS[top]),
+                bg: display_color(m, APPLE_COLORS[bottom]),
             };
         }
     }
@@ -297,7 +330,7 @@ fn fill_lores(m: &Machine, cells: &mut [Cell], row_start: usize, row_end: usize)
 /// Terminal fallback for hi-res: reduce each 14x8 half-dot cell to its most
 /// common non-black Apple II color.  X11 uses the full framebuffer instead.
 fn fill_hires_cells(m: &Machine, cells: &mut [Cell], row_start: usize, row_end: usize, flash_on: bool) {
-    let fb = render_framebuffer(m, flash_on);
+    let fb = render_framebuffer_color(m, flash_on);
     for row in row_start..row_end {
         for col in 0..COLS {
             let mut counts = [0u32; 16];
@@ -319,8 +352,8 @@ fn fill_hires_cells(m: &Machine, cells: &mut [Cell], row_start: usize, row_end: 
             }
             cells[row * COLS + col] = Cell {
                 ch: ' ',
-                fg: WHITE,
-                bg: APPLE_COLORS[best],
+                fg: display_color(m, WHITE),
+                bg: display_color(m, APPLE_COLORS[best]),
             };
         }
     }
@@ -443,6 +476,25 @@ mod tests {
         assert_eq!(glyph_byte(b']', 6), 0x7C);
         assert_eq!(glyph_byte(b'^', 2), 0x10);
         assert_eq!(glyph_byte(b'_', 7), 0xFE);
+    }
+
+    #[test]
+    fn green_monitor_maps_colors_to_green() {
+        let mut m = Machine::new();
+        for col in 0..COLS {
+            m.ram[text_addr(false, 0, col)] = 0xC1; // 'A'
+        }
+        m.toggle_monitor();
+        assert_eq!(m.monitor_mode, MonitorMode::Green);
+        let fb = render_framebuffer(&m, false);
+        let lit = fb[0..14].iter().copied().find(|&p| p != BLACK_RGB);
+        let lit = lit.expect("text glyph should have lit pixels");
+        assert!(lit[1] > lit[0] && lit[1] > lit[2]);
+        assert!(fb.iter().all(|p| p[1] >= p[0] && p[1] >= p[2]));
+
+        let cells = render_cells(&m, false);
+        assert!(cells[0].fg[1] > cells[0].fg[0]);
+        assert_eq!(cells[0].bg, BLACK_RGB);
     }
 
     #[test]

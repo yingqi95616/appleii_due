@@ -269,6 +269,11 @@ impl X11Frontend {
                     let shift = ev.state.contains(KeyButMask::SHIFT);
                     let ctrl = ev.state.contains(KeyButMask::CONTROL);
                     let sym = self.keysym(ev.detail, shift);
+                    if sym == 0xFFBF {
+                        // F2: toggle green monochrome monitor.
+                        machine.toggle_monitor();
+                        continue;
+                    }
                     if sym == 0xFFC9 {
                         // F12: Apple II soft reset (matches the Arduino sketch).
                         cpu.soft_reset(machine);
