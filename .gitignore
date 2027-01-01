@@ -1,0 +1,17 @@
+# Backup files
+*~
+*.bak
+*.old
+
+# Rust build outputs / local executables
+rust-apple2/target/
+/target/
+rust-apple2/apple2-rs
+*.exe
+
+# Local copyrighted disk images (mount your own legally obtained copies)
+rust-apple2/disks/
+*.dsk
+*.do
+*.po
+*.nib

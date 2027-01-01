@@ -1,0 +1,6 @@
+# The project is developed on a WSL /mnt/d 9p mount where Cargo cannot chmod
+# freshly linked executables during the final copy step.  Putting the target
+# directory under /tmp avoids that filesystem limitation; on a normal Linux
+# filesystem you can override this with CARGO_TARGET_DIR (or remove this file).
+[build]
+target-dir = "/tmp/apple2-rs-target"
