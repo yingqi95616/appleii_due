@@ -12,6 +12,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use crate::cpu6502::Cpu6502;
+use crate::disk_menu::{MenuInput, MenuKey};
 use crate::machine::Machine;
 use crate::video::{Rgb, FB_H, FB_W};
 
@@ -30,6 +31,7 @@ pub struct X11Frontend {
     blue_mask: u32,
     keymap: Vec<[u32; 2]>,
     force_present: bool,
+    last_key_release: Option<(u8, u32)>,
 }
 
 impl X11Frontend {
@@ -67,6 +69,7 @@ impl X11Frontend {
 
         let event_mask = EventMask::EXPOSURE
             | EventMask::KEY_PRESS
+            | EventMask::KEY_RELEASE
             | EventMask::STRUCTURE_NOTIFY
             | EventMask::FOCUS_CHANGE;
         conn.create_window(
@@ -161,6 +164,7 @@ impl X11Frontend {
             blue_mask,
             keymap,
             force_present: true,
+            last_key_release: None,
         })
     }
 
@@ -253,7 +257,12 @@ impl X11Frontend {
     }
 
     /// Poll all pending X11 events. Returns true if the user requested quit.
-    pub fn poll_events(&mut self, machine: &mut Machine, cpu: &mut Cpu6502) -> Result<bool, String> {
+    pub fn poll_events(
+        &mut self,
+        machine: &mut Machine,
+        cpu: &mut Cpu6502,
+        disk_request: &mut Option<usize>,
+    ) -> Result<bool, String> {
         let mut quit = false;
         while let Some(event) = self.conn.poll_for_event().map_err(|e| e.to_string())? {
             match event {
@@ -265,13 +274,34 @@ impl X11Frontend {
                 }
                 Event::DestroyNotify(_) => quit = true,
                 Event::Expose(_) => self.force_present = true,
+                Event::KeyRelease(ev) => {
+                    self.last_key_release = Some((ev.detail, ev.time));
+                }
                 Event::KeyPress(ev) => {
+                    if let Some((code, time)) = self.last_key_release.take() {
+                        // X11 auto-repeat is delivered as KeyRelease+KeyPress
+                        // with the same keycode and timestamp. The Apple II+
+                        // keyboard does not auto-repeat, so ignore them.
+                        if code == ev.detail && time == ev.time {
+                            continue;
+                        }
+                    }
                     let shift = ev.state.contains(KeyButMask::SHIFT);
                     let ctrl = ev.state.contains(KeyButMask::CONTROL);
                     let sym = self.keysym(ev.detail, shift);
                     if sym == 0xFFBF {
                         // F2: toggle green monochrome monitor.
                         machine.toggle_monitor();
+                        continue;
+                    }
+                    if sym == 0xFFC7 {
+                        // F10: choose disk image for Drive 1.
+                        *disk_request = Some(0);
+                        continue;
+                    }
+                    if sym == 0xFFC8 {
+                        // F11: choose disk image for Drive 2.
+                        *disk_request = Some(1);
                         continue;
                     }
                     if sym == 0xFFC9 {
@@ -309,7 +339,45 @@ impl X11Frontend {
         self.force_present
     }
 
-
+    /// Poll one menu key while the disk-selection screen is active.
+    pub fn poll_menu_input(&mut self) -> Result<Option<MenuInput>, String> {
+        while let Some(event) = self.conn.poll_for_event().map_err(|e| e.to_string())? {
+            match event {
+                Event::ClientMessage(ev) => {
+                    let data = ev.data.as_data32();
+                    if ev.format == 32 && ev.window == self.win && data[0] == self.wm_delete {
+                        return Ok(Some(MenuInput::Quit));
+                    }
+                }
+                Event::DestroyNotify(_) => return Ok(Some(MenuInput::Quit)),
+                Event::Expose(_) => self.force_present = true,
+                Event::KeyPress(ev) => {
+                    let shift = ev.state.contains(KeyButMask::SHIFT);
+                    let ctrl = ev.state.contains(KeyButMask::CONTROL);
+                    let sym = self.keysym(ev.detail, shift);
+                    if ctrl && sym == b']' as u32 {
+                        return Ok(Some(MenuInput::Quit));
+                    }
+                    let key = match sym {
+                        0xFF51 => Some(MenuKey::Left),
+                        0xFF52 => Some(MenuKey::Up),
+                        0xFF53 => Some(MenuKey::Right),
+                        0xFF54 => Some(MenuKey::Down),
+                        0xFF0D | 0xFF8D => Some(MenuKey::Enter),
+                        0xFF1B => Some(MenuKey::Escape),
+                        0x31..=0x39 => Some(MenuKey::Digit((sym - 0x30) as u8)),
+                        0xFFB1..=0xFFB9 => Some(MenuKey::Digit((sym - 0xFFB0) as u8)),
+                        _ => None,
+                    };
+                    if let Some(key) = key {
+                        return Ok(Some(MenuInput::Key(key)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
 }
 
 fn keysym_to_apple(sym: u32) -> Option<u8> {

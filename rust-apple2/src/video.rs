@@ -133,6 +133,11 @@ fn text_code_and_inverse(byte: u8, flash_on: bool) -> (u8, bool) {
 }
 
 fn glyph_byte(ascii: u8, row: usize) -> u8 {
+    let ascii = if ascii.is_ascii_lowercase() {
+        ascii - 0x20
+    } else {
+        ascii
+    };
     if !(0x20..=0x7E).contains(&ascii) {
         return 0;
     }
@@ -179,6 +184,43 @@ fn draw_text(m: &Machine, fb: &mut [Rgb], row_start: usize, row_end: usize, flas
             }
         }
     }
+}
+
+fn draw_menu_line(fb: &mut [Rgb], row: usize, text: &str, inverse: bool) {
+    let fg = if inverse { BLACK_RGB } else { WHITE };
+    let bg = if inverse { WHITE } else { BLACK_RGB };
+    let chars: Vec<char> = text.chars().collect();
+    for col in 0..COLS {
+        let ch = chars.get(col).copied().unwrap_or(' ');
+        let ascii = if (' '..='~').contains(&ch) {
+            ch as u8
+        } else {
+            b'?'
+        };
+        for gy in 0..8 {
+            let bits = glyph_byte(ascii, gy);
+            let y = row * 8 + gy;
+            let base = y * FB_W + col * 14;
+            for gx in 0..7 {
+                let on = (bits & (0x80 >> gx)) != 0;
+                let lit = on ^ inverse;
+                let color = if lit { fg } else { bg };
+                let x = base + gx * 2;
+                fb[x] = color;
+                fb[x + 1] = color;
+            }
+        }
+    }
+}
+
+/// Render the disk-selection menu into the 560 x 192 framebuffer.
+pub fn render_disk_menu(title: &str, rows: &[String], selected: usize) -> Vec<Rgb> {
+    let mut fb = vec![BLACK_RGB; FB_W * FB_H];
+    draw_menu_line(&mut fb, 0, title, false);
+    for (i, row) in rows.iter().take(20).enumerate() {
+        draw_menu_line(&mut fb, 2 + i, row, i == selected);
+    }
+    fb
 }
 
 fn draw_lores(m: &Machine, fb: &mut [Rgb], row_start: usize, row_end: usize) {
@@ -284,7 +326,7 @@ fn text_cell(byte: u8, flash_on: bool) -> Cell {
     let (code, inverse) = text_code_and_inverse(byte, flash_on);
     let mut c = Cell::default();
     c.ch = if (0x20..=0x7E).contains(&code) {
-        code as char
+        code.to_ascii_uppercase() as char
     } else if code < 0x20 {
         code.wrapping_add(0x40) as char
     } else {
@@ -467,6 +509,12 @@ mod tests {
         // Pixel 0 is black due to left-edge context, but a color must appear.
         let colored = fb[0..28].iter().any(|&p| p != [0, 0, 0]);
         assert!(colored);
+    }
+
+    #[test]
+    fn lowercase_glyphs_render_as_uppercase() {
+        assert_eq!(glyph_byte(b'a', 0), glyph_byte(b'A', 0));
+        assert_eq!(glyph_byte(b'z', 7), glyph_byte(b'Z', 7));
     }
 
     #[test]

@@ -59,6 +59,10 @@ cargo test
 - Left/Right arrows map to Apple II left/right arrow.
 - **Ctrl+]** quits and restores the terminal; closing the X11 window also quits.
 - **F2** toggles a green monochrome monitor rendering mode.
+- **F10 / F11** open the disk-image selection menu for Drive 1 / Drive 2.
+- Starting without `--disk1` shows the disk-image menu at startup (Drive 1,
+  then optionally Drive 2); arrow keys or number keys 1–9 select an item,
+  **Enter** loads it, and **Esc** skips loading.
 - **F12** performs an Apple II soft reset (`softreset()` via the `$03F2` vector, matching the original Arduino sketch).
 - The X11 window displays the full 560 x 192 framebuffer (scaled 2x by default,
   1120 x 768), including text, lo-res, hi-res, and mixed modes.
@@ -70,9 +74,10 @@ cargo test
 
 | Original file | Rust module | Notes |
 |---|---|---|
-| `cpu6502.ino` | `src/cpu6502.rs` | Official 6502 opcodes, flags, decimal mode, cycle table from the sketch |
+| `cpu6502.ino` | `src/cpu6502.rs` | 6502 + 65C02 instruction set, flags, decimal mode, cycle table |
 | `cpu6502.ino` I/O | `src/machine.rs` | RAM, ROM, Language Card, keyboard, speaker, display switches, paddles/buttons |
 | `sound.ino` | `src/sound.rs` | Speaker pin toggle synthesis at 44.1 kHz (ALSA, or PulseAudio fallback via `src/pulse.rs`) |
+| `getdskfile()` / SD picker | `src/disk_menu.rs` | Disk-image discovery and startup/F10/F11 selection menus |
 | `disk.ino` / `disk.h` | `src/disk.rs` | Disk II controller, drive stepping, 6-and-2 `.dsk`/`.po` conversion, raw `.nib` |
 | `video.ino` | `src/video.rs` | Text, lo-res, mixed, hi-res; 560x192 framebuffer with artifact-color decoding |
 | `../AppleFont.c` | `src/generated.rs` (`APPLE_FONT`) | 7x8 text glyphs for the pixel framebuffer |

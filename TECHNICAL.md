@@ -179,7 +179,8 @@ sufficient for DOS 3.3 and common Apple II+ software, but not cycle-exact.
 
 ### 3.1 Implemented instructions
 
-Both versions implement the documented NMOS 6502 instruction set:
+Both versions implement the documented NMOS 6502 instruction set. The Rust
+port additionally implements the CMOS 65C02 extensions:
 
 - Loads/stores: `LDA/LDX/LDY/STA/STX/STY`
 - Transfers: `TAX/TAY/TXA/TYA/TSX/TXS`
@@ -191,10 +192,16 @@ Both versions implement the documented NMOS 6502 instruction set:
 - Jumps/calls: `JMP` (absolute and indirect), `JSR`, `RTS`, `RTI`, `BRK`
 - Flags/control: `CLC/SEC/CLI/SEI/CLD/SED/CLV/NOP`
 
+- 65C02: `BRA`, `PHX/PHY/PLX/PLY`, `STZ`, `TSB/TRB`, `INC A/DEC A`, `BIT #imm`
+- 65C02 addressing: `(zp)`, `JMP (abs,X)`, fixed `JMP (abs)` page boundary
+- 65C02 Rockwell/WDC bit operations: `RMB0–7`, `SMB0–7`, `BBR0–7`, `BBS0–7`
+- 65C02 NOP encodings (1/2/3-byte forms), interrupt decimal-flag clearing,
+  valid N/V/Z flags in decimal mode, and +1 cycle for decimal ADC/SBC
+
 The Due sketch's optional undocumented-opcode helpers (`lax`, `sax`, `dcp`,
 `isb`, `slo`, `rla`, `sre`, `rra`) are compiled out (`UNDOCUMENTED` not
-defined) and are not wired into `exec6502()`. The Rust port treats
-undocumented opcodes as NOPs.
+defined) and are not wired into `exec6502()`. The Rust port treats remaining
+undefined opcodes as 65C02 NOPs.
 
 ### 3.2 Flags
 
@@ -208,7 +215,11 @@ The unused/constant bit `U` (`FLAG_CONSTANT`) is kept set during execution.
 
 ### 3.3 Decimal mode
 
-Both implementations use the Arduino sketch's decimal adjustment algorithm:
+The Arduino Due implementation uses the original sketch's decimal adjustment
+algorithm. The Rust port implements 65C02 BCD addition/subtraction with valid
+N/V/Z flags and the extra decimal-mode cycle:
+
+Arduino sketch algorithm:
 
 - **ADC**: compute binary sum/flags, then if decimal:
   - clear carry
@@ -241,7 +252,8 @@ Both versions use the same 256-byte `TICKTABLE`, indexed by opcode:
   subtracting `TICKTABLE[opcode]` per instruction.
 - Page-crossing and taken-branch extra cycles are **not** applied (the
   original sketch has those checks commented out).
-- The table does not distinguish 65C02 or illegal opcodes.
+- The Rust CPU also overrides cycle counts for 65C02 opcodes/NOPs and adds the
+  +1 decimal-mode cycle for ADC/SBC.
 - In Rust, `exec()` returns total cycles actually charged; the frame loop calls
   it with `17030` cycles per nominal 60 Hz frame (1.023 MHz / 60 ≈ 17050).
 
@@ -614,6 +626,7 @@ Both versions implement the same conversion from `disk.ino`:
   - arrow keys: Left → `$88`, Right → `$95`
   - Ctrl+letter → Apple control code (`ascii & 0x1F`)
   - F2 (`XK_F2 = 0xFFBF`) → toggle green monochrome monitor mode
+  - F10 (`XK_F10 = 0xFFC7`) / F11 (`XK_F11 = 0xFFC8`) → disk-image menu for Drive 1 / Drive 2
   - F12 (`XK_F12 = 0xFFC9`) → `cpu.soft_reset(machine)`
   - Ctrl+] → quit
   - WM_DELETE_WINDOW / DestroyNotify → quit
@@ -625,8 +638,12 @@ Both versions implement the same conversion from `disk.ino`:
   - Raw POSIX termios via `libc`: disables ICANON/ECHO/ISIG/IEXTEN/IXON,
     uses VMIN=0/VTIME=0 nonblocking reads, alternate screen + hidden cursor.
   - Parses ANSI CSI/SS3 sequences: Left/Right arrows, F2 green monitor toggle
-    (`ESC [ 1 2 ~` / `ESC O Q`), and F12 (`ESC [ 2 4 ~`); other sequences
-    ignored; standalone ESC sent as Apple ESC (`$9B`).
+    (`ESC [ 1 2 ~` / `ESC O Q`), F10/F11 disk menus (`ESC [ 2 1 ~` /
+    `ESC [ 2 3 ~`), and F12 (`ESC [ 2 4 ~`); other sequences ignored;
+    standalone ESC sent as Apple ESC (`$9B`).
+  - Disk picker (`disk_menu.rs`) discovers `.dsk/.do/.po/.nib` images in
+    `disks/`, shows a numbered menu at startup when `--disk1` is omitted, and
+    supports Drive 1/Drive 2 changes via F10/F11.
   - Ctrl+] quits and restores termios.
   - Renders 40×24 ANSI truecolor frames; redraws only when changed, every
     4th frame (~15 FPS), CPU still runs 60 Hz.
@@ -707,6 +724,7 @@ Both versions implement the same conversion from `disk.ino`:
 | `src/machine.rs` | Apple II bus and peripherals | `Machine`, `Bank`, `read/write`, `read_io/write_io`, display latches, language card, disk, paddles, speaker |
 | `src/sound.rs` | Speaker audio output | `Sound` toggle queue, waveform synthesis, audio worker thread |
 | `src/pulse.rs` | PulseAudio fallback | Minimal native-protocol playback client over the PulseAudio Unix socket |
+| `src/disk_menu.rs` | Disk image picker | `disks/` discovery and shared menu selection state |
 | `src/video.rs` | 560×192 framebuffer, terminal cell renderer, ANSI output | `render_framebuffer()`, `DOUBLE_7_BITS`, `ARTIFACT_LUT`, `draw_text/lores/hires`, `render_cells`, `screen_text`, `render_ansi` |
 | `src/disk.rs` | Disk II and image conversion | `Drive`, `DiskII`, `convert_dsk_to_nib()`, tests for DOS/ProDOS round trip |
 | `src/x11_frontend.rs` | X11 window and events | `X11Frontend::new/present/poll_events`, pixel mask encoding, key mapping |

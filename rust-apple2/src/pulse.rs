@@ -364,6 +364,27 @@ impl Pulse {
         !self.dead
     }
 
+    /// Cork or uncork the stream. Corking stops the server feeding silence to
+    /// the sink while idle. Cork preserves the stream's playback timeline, so
+    /// no resync is needed when uncorking.
+    pub fn set_corked(&mut self, corked: bool) -> bool {
+        if self.dead {
+            return false;
+        }
+        let mut body = TagBuf::new();
+        body.u32(self.channel);
+        body.boolean(corked);
+        if self.send_command(41, 0, body.as_bytes()).is_err() {
+            self.dead = true;
+            return false;
+        }
+        true
+    }
+
+    pub fn pending_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
     pub fn finish(&mut self) {
         let _ = self.stream.flush();
     }

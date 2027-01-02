@@ -89,8 +89,12 @@ impl Machine {
         self.ram.fill(0);
     }
 
-    pub fn set_key(&mut self, code: u8) {
-        // Host input supplies the Apple II key code with bit 7 set.
+    pub fn set_key(&mut self, mut code: u8) {
+        // Apple II+ has no lowercase keyboard mode: fold ASCII letters up
+        // before latching the key with bit 7 set.
+        if code.is_ascii_lowercase() {
+            code -= 0x20;
+        }
         self.curkey = code | 0x80;
     }
 

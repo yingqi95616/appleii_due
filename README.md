@@ -19,7 +19,7 @@ reference, see [TECHNICAL.md](TECHNICAL.md).
 
 | Feature | Arduino Due | Rust Linux port |
 |---|---|---|
-| CPU | 6502, official opcodes, cycle table | 6502, official opcodes, decimal mode, cycle table |
+| CPU | 6502, official opcodes, cycle table | 6502 + 65C02 additions, decimal mode, cycle table |
 | RAM / ROM | 64 KB RAM + 12 KB Apple II+ ROM | 64 KB RAM + 12 KB Apple II+ ROM |
 | Language Card | Bank 1 / Bank 2 / ROM switching | Bank 1 / Bank 2 / ROM switching |
 | Text video | 40×24 on HX8347I TFT | 40×24 in 560×192 framebuffer |
@@ -73,6 +73,7 @@ test_ram/
         ├── video.rs          560×192 text/lores/hires framebuffer
         ├── sound.rs          Speaker toggle synthesis (ALSA / PulseAudio output)
         ├── pulse.rs          Minimal PulseAudio native-protocol playback client
+        ├── disk_menu.rs      Disk image discovery and selection menu state
         ├── disk.rs           Disk II controller and 6-and-2 nibble conversion
         ├── x11_frontend.rs   pixel-accurate X11 window via x11rb
         ├── terminal.rs       raw terminal/pseudo-TTY handling
@@ -195,6 +196,9 @@ Required Arduino libraries:
 | Left / Right arrows | Apple II left/right arrow (`$88` / `$95`) |
 | Escape | Apple II Esc (`$9B`) |
 | **F2** | Toggle green monochrome monitor mode |
+| **F10** | Open disk-image menu for Drive 1 |
+| **F11** | Open disk-image menu for Drive 2 |
+| Menu arrows / 1–9 / Enter / Esc | Navigate or select a disk / skip menu |
 | **F12** | Apple II soft reset (`$03F2` vector) |
 | **Ctrl+]** | Quit and restore terminal / close window |
 | X11 window close | Quit |

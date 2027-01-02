@@ -158,17 +158,16 @@ struct AudioOutput {
     handle: Option<JoinHandle<()>>,
 }
 
-/// Lazily opens a Pulse stream only while sound is being produced, then
-/// closes it shortly after. Keeping an idle stream open causes WSLg's RDP
-/// sink to accumulate seconds of latency (and eventually stall/stop playing),
-/// so short-lived streams are both lower latency and more reliable there.
+/// Lazily opens a Pulse stream on the first sound, then keeps the stream open
+/// but corked while idle. Corking prevents the server from feeding silence to
+/// the sink during long quiet periods, while keeping the connection/stream
+/// warm avoids the cold-start delay and frame hitch of reopening it.
 struct PulseLazy {
     stream: Option<crate::pulse::Pulse>,
-    // Previous stream kept briefly while its already-queued tail plays out,
-    // so rotating a long-lived stream does not clip or drop audio frames.
-    retiring: Option<(crate::pulse::Pulse, Instant)>,
-    opened_at: Instant,
+    corked: bool,
     last_sound: Instant,
+    last_keepalive: Instant,
+    keepalive_until: Option<Instant>,
 }
 
 impl PulseLazy {
@@ -176,9 +175,10 @@ impl PulseLazy {
         let now = Instant::now();
         Self {
             stream: None,
-            retiring: None,
-            opened_at: now,
+            corked: false,
             last_sound: now,
+            last_keepalive: now,
+            keepalive_until: None,
         }
     }
 
@@ -189,65 +189,101 @@ impl PulseLazy {
                 match crate::pulse::Pulse::open(SAMPLE_RATE) {
                     Ok(pulse) => {
                         self.stream = Some(pulse);
-                        self.opened_at = Instant::now();
+                        self.corked = false;
                     }
                     Err(_) => return true,
                 }
             }
+            if self.corked {
+                if let Some(pulse) = &mut self.stream {
+                    if !pulse.set_corked(false) {
+                        self.stream = None;
+                        self.corked = false;
+                        return true;
+                    }
+                }
+                self.corked = false;
+            }
             self.last_sound = Instant::now();
-        } else if self.stream.is_none() {
+            self.keepalive_until = None;
+            if let Some(pulse) = &mut self.stream {
+                if !pulse.play(samples) {
+                    self.stream = None;
+                }
+            }
             return true;
         }
 
         if let Some(pulse) = &mut self.stream {
-            if !pulse.play(samples) {
-                self.stream = None;
+            if self.corked {
+                // Keep the RDP sink/channel warm with a very short silent
+                // pulse so the Windows audio path does not go cold after a
+                // long silence.
+                if self.last_keepalive.elapsed() >= Duration::from_millis(500) {
+                    if !pulse.set_corked(false) {
+                        self.stream = None;
+                        self.corked = false;
+                        return true;
+                    }
+                    self.corked = false;
+                    self.last_keepalive = Instant::now();
+                    self.keepalive_until = Some(Instant::now() + Duration::from_millis(25));
+                    if !pulse.play(samples) {
+                        self.stream = None;
+                    }
+                }
+                return true;
+            }
+
+            if self.last_sound.elapsed() <= Duration::from_millis(150) {
+                // Keep sending silence briefly so the sound tail drains.
+                if !pulse.play(samples) {
+                    self.stream = None;
+                }
+            } else if let Some(until) = self.keepalive_until {
+                if Instant::now() < until {
+                    if !pulse.play(samples) {
+                        self.stream = None;
+                    }
+                } else if pulse.pending_empty() {
+                    self.keepalive_until = None;
+                    if !pulse.set_corked(true) {
+                        self.stream = None;
+                    } else {
+                        self.corked = true;
+                        self.last_keepalive = Instant::now();
+                    }
+                }
+            } else if pulse.pending_empty() {
+                if !pulse.set_corked(true) {
+                    self.stream = None;
+                } else {
+                    self.corked = true;
+                    self.last_keepalive = Instant::now();
+                }
             }
         }
         true
     }
 
     fn pump(&mut self) -> bool {
-        if let Some((pulse, since)) = &mut self.retiring {
-            if since.elapsed() > Duration::from_millis(80) || !pulse.pump() {
-                self.retiring = None;
-            }
-        }
-
         if let Some(pulse) = &mut self.stream {
             if !pulse.pump() {
                 self.stream = None;
-                return true;
-            }
-            if self.last_sound.elapsed() > Duration::from_millis(150) {
-                // Idle: trailing zero frames have already flushed the tail.
-                pulse.finish();
-                self.stream = None;
-                return true;
-            }
-            if self.opened_at.elapsed() > Duration::from_millis(500) {
-                // Rotate before WSLg's RDP sink builds up latency, but keep
-                // the old stream alive briefly so queued audio finishes.
-                if let Some(old) = self.stream.take() {
-                    if let Some((mut previous, _)) = self.retiring.take() {
-                        previous.finish();
-                    }
-                    self.retiring = Some((old, Instant::now()));
-                }
+                self.corked = false;
+                self.keepalive_until = None;
             }
         }
         true
     }
 
     fn finish(&mut self) {
-        if let Some((pulse, _)) = &mut self.retiring {
-            pulse.finish();
-        }
-        self.retiring = None;
         if let Some(pulse) = &mut self.stream {
             pulse.finish();
         }
         self.stream = None;
+        self.corked = false;
+        self.keepalive_until = None;
     }
 }
 

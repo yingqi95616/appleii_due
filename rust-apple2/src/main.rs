@@ -1,5 +1,6 @@
 mod cpu6502;
 mod disk;
+mod disk_menu;
 mod generated;
 mod machine;
 mod pulse;
@@ -9,12 +10,14 @@ mod video;
 mod x11_frontend;
 
 use std::env;
+use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use cpu6502::Cpu6502;
+use disk_menu::{DiskMenu, MenuInput, MenuKey, MenuOutcome};
 use machine::Machine;
 use terminal::RawTerminal;
 use x11_frontend::X11Frontend;
@@ -50,8 +53,10 @@ Interactive keys:
   Type to send Apple II keys; Return and Backspace work normally.
   Left/Right arrows map to Apple II left/right arrow.
   F2 toggles green monochrome monitor mode.
+  F10 selects Drive 1 disk image; F11 selects Drive 2 disk image.
   Ctrl-] quits.  F12 performs an Apple II soft reset.
   In the X11 window, closing the window also quits.
+  If started without --disk1, a disk-image menu is shown at startup.
 
 By default the emulator opens an X11 window when DISPLAY is available and
 falls back to the colored terminal otherwise.
@@ -137,7 +142,13 @@ fn run_headless(machine: &mut Machine, cpu: &mut Cpu6502, mut cycles: u64) {
     );
 }
 
-fn handle_input(machine: &mut Machine, cpu: &mut Cpu6502, buf: &[u8], quit: &mut bool) {
+fn handle_input(
+    machine: &mut Machine,
+    cpu: &mut Cpu6502,
+    buf: &[u8],
+    quit: &mut bool,
+    disk_request: &mut Option<usize>,
+) {
     let mut i = 0usize;
     while i < buf.len() {
         let b = buf[i];
@@ -154,6 +165,8 @@ fn handle_input(machine: &mut Machine, cpu: &mut Cpu6502, buf: &[u8], quit: &mut
                         if buf[i + 1] == b'[' {
                             match seq {
                                 b"12~" => machine.toggle_monitor(), // F2 -> green monitor
+                                b"21~" => *disk_request = Some(0),  // F10 -> Drive 1
+                                b"23~" => *disk_request = Some(1),  // F11 -> Drive 2
                                 b"24~" => cpu.soft_reset(machine),  // F12 -> soft reset
                                 b"D" => machine.set_key(0x08),      // Apple left arrow -> $88
                                 b"C" => machine.set_key(0x15),      // Apple right arrow -> $95
@@ -186,14 +199,175 @@ fn handle_input(machine: &mut Machine, cpu: &mut Cpu6502, buf: &[u8], quit: &mut
     }
 }
 
-fn run_interactive(machine: &mut Machine, cpu: &mut Cpu6502, max_frames: Option<u64>) -> io::Result<()> {
+fn terminal_disk_menu(
+    term: &RawTerminal,
+    disks: &[PathBuf],
+    drive: usize,
+) -> io::Result<MenuOutcome> {
+    let mut menu = DiskMenu::new(disks, drive);
+    let mut stdout = io::stdout();
+    let mut drawn_selected = usize::MAX;
+    let mut buf = [0u8; 64];
+    let mut pending: Vec<u8> = Vec::new();
+
+    loop {
+        if drawn_selected != menu.selected() {
+            let mut screen = String::new();
+            screen.push_str("\x1b[2J\x1b[H");
+            let _ = writeln!(screen, "{:<40}\r", menu.title());
+            screen.push_str("\r\n");
+            for (i, row) in menu.rows().iter().enumerate() {
+                let line = format!("{:<40}", row);
+                if i == menu.selected() {
+                    let _ = write!(screen, "\x1b[7m{}\x1b[0m\r\n", line);
+                } else {
+                    let _ = write!(screen, "{}\r\n", line);
+                }
+            }
+            stdout.write_all(screen.as_bytes())?;
+            stdout.flush()?;
+            drawn_selected = menu.selected();
+        }
+
+        let n = term.read_input(&mut buf);
+        if n > 0 {
+            pending.extend_from_slice(&buf[..n]);
+        }
+        if pending.is_empty() {
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+
+        // A lone ESC may be a prefix of an arrow-key escape sequence.
+        if pending.len() == 1 && pending[0] == 0x1b {
+            let deadline = Instant::now() + Duration::from_millis(20);
+            while Instant::now() < deadline && pending.len() < 2 {
+                let n = term.read_input(&mut buf);
+                if n > 0 {
+                    pending.extend_from_slice(&buf[..n]);
+                } else {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+
+        let b = pending[0];
+        let (key, consume) = if b == 0x1b {
+            if pending.len() >= 2 && (pending[1] == b'[' || pending[1] == b'O') {
+                let mut j = 2;
+                while j < pending.len() && !(0x40..=0x7E).contains(&pending[j]) {
+                    j += 1;
+                }
+                if j >= pending.len() {
+                    if pending.len() > 16 {
+                        (None, pending.len())
+                    } else {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                } else {
+                    let seq = &pending[2..=j];
+                    let key = match seq {
+                        b"A" => Some(MenuKey::Up),
+                        b"B" => Some(MenuKey::Down),
+                        b"C" => Some(MenuKey::Right),
+                        b"D" => Some(MenuKey::Left),
+                        _ => None,
+                    };
+                    (key, j + 1)
+                }
+            } else {
+                (Some(MenuKey::Escape), 1)
+            }
+        } else if b == b'\r' || b == b'\n' {
+            (Some(MenuKey::Enter), 1)
+        } else if b == 0x1d {
+            stdout.write_all(b"\x1b[0m\x1b[2J\x1b[H")?;
+            stdout.flush()?;
+            return Ok(MenuOutcome::Quit);
+        } else if (b'1'..=b'9').contains(&b) {
+            (Some(MenuKey::Digit(b - b'0')), 1)
+        } else {
+            (None, 1)
+        };
+
+        pending.drain(..consume);
+        if let Some(key) = key {
+            if let Some(outcome) = menu.handle_key(key) {
+                stdout.write_all(b"\x1b[0m\x1b[2J\x1b[H")?;
+                stdout.flush()?;
+                return Ok(outcome);
+            }
+        }
+    }
+}
+
+fn x11_disk_menu(
+    frontend: &mut X11Frontend,
+    disks: &[PathBuf],
+    drive: usize,
+) -> Result<MenuOutcome, String> {
+    let mut menu = DiskMenu::new(disks, drive);
+    let mut presented_selected = usize::MAX;
+    let mut last_fb: Vec<video::Rgb> = Vec::new();
+
+    loop {
+        if presented_selected != menu.selected() {
+            let title = menu.title();
+            let rows = menu.rows();
+            last_fb = video::render_disk_menu(&title, &rows, menu.selected());
+            frontend.present(&last_fb)?;
+            presented_selected = menu.selected();
+        } else if frontend.force_present() {
+            frontend.present(&last_fb)?;
+        }
+
+        match frontend.poll_menu_input()? {
+            Some(MenuInput::Quit) => return Ok(MenuOutcome::Quit),
+            Some(MenuInput::Key(key)) => {
+                if let Some(outcome) = menu.handle_key(key) {
+                    return Ok(outcome);
+                }
+            }
+            None => thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+fn run_interactive(
+    machine: &mut Machine,
+    cpu: &mut Cpu6502,
+    max_frames: Option<u64>,
+    disk_images: &[PathBuf],
+    show_startup_menu: bool,
+    ask_drive2: bool,
+) -> io::Result<()> {
     let term = RawTerminal::new()?;
+    if show_startup_menu && !disk_images.is_empty() {
+        match terminal_disk_menu(&term, disk_images, 1)? {
+            MenuOutcome::Quit => return Ok(()),
+            MenuOutcome::Skipped => {}
+            MenuOutcome::Selected(path) => {
+                disk_menu::load_selected(machine, 0, &path);
+                if ask_drive2 {
+                    match terminal_disk_menu(&term, disk_images, 2)? {
+                        MenuOutcome::Quit => return Ok(()),
+                        MenuOutcome::Skipped => {}
+                        MenuOutcome::Selected(path2) => {
+                            disk_menu::load_selected(machine, 1, &path2);
+                        }
+                    }
+                }
+            }
+        }
+    }
     machine.enable_sound();
     cpu.reset(machine);
     let mut stdout = io::stdout();
     let mut last_frame = String::new();
     let mut input = [0u8; 128];
     let mut quit = false;
+    let mut disk_request: Option<usize> = None;
     let mut frame: u64 = 0;
     let target = Duration::from_nanos(16_666_667); // 60 Hz
     let mut next = Instant::now() + target;
@@ -201,7 +375,24 @@ fn run_interactive(machine: &mut Machine, cpu: &mut Cpu6502, max_frames: Option<
     while !quit {
         let n = term.read_input(&mut input);
         if n > 0 {
-            handle_input(machine, cpu, &input[..n], &mut quit);
+            handle_input(machine, cpu, &input[..n], &mut quit, &mut disk_request);
+        }
+
+        if let Some(drive_index) = disk_request.take() {
+            if disk_images.is_empty() {
+                eprintln!("No disk images found in disks/");
+            } else {
+                match terminal_disk_menu(&term, disk_images, drive_index + 1)? {
+                    MenuOutcome::Quit => {
+                        break;
+                    }
+                    MenuOutcome::Skipped => {}
+                    MenuOutcome::Selected(path) => {
+                        disk_menu::load_selected(machine, drive_index, &path);
+                    }
+                }
+                last_frame.clear();
+            }
         }
 
         // Apple II ~1.023 MHz / 60 Hz = ~17030 cycles per frame.
@@ -243,19 +434,60 @@ fn run_x11(
     cpu: &mut Cpu6502,
     max_frames: Option<u64>,
     scale: u32,
+    disk_images: &[PathBuf],
+    show_startup_menu: bool,
+    ask_drive2: bool,
 ) -> Result<(), String> {
     let mut frontend = X11Frontend::new("apple2-rs", scale)?;
+    if show_startup_menu && !disk_images.is_empty() {
+        match x11_disk_menu(&mut frontend, disk_images, 1)? {
+            MenuOutcome::Quit => return Ok(()),
+            MenuOutcome::Skipped => {}
+            MenuOutcome::Selected(path) => {
+                disk_menu::load_selected(machine, 0, &path);
+                if ask_drive2 {
+                    match x11_disk_menu(&mut frontend, disk_images, 2)? {
+                        MenuOutcome::Quit => return Ok(()),
+                        MenuOutcome::Skipped => {}
+                        MenuOutcome::Selected(path2) => {
+                            disk_menu::load_selected(machine, 1, &path2);
+                        }
+                    }
+                }
+            }
+        }
+    }
     machine.enable_sound();
     cpu.reset(machine);
     let mut last_frame: Vec<video::Rgb> = Vec::new();
     let mut quit = false;
+    let mut disk_request: Option<usize> = None;
     let mut frame: u64 = 0;
     let target = Duration::from_nanos(16_666_667);
     let mut next = Instant::now() + target;
 
     while !quit {
-        if frontend.poll_events(machine, cpu)? {
+        if frontend.poll_events(machine, cpu, &mut disk_request)? {
             quit = true;
+        }
+        if quit {
+            break;
+        }
+        if let Some(drive_index) = disk_request.take() {
+            if disk_images.is_empty() {
+                eprintln!("No disk images found in disks/");
+            } else {
+                match x11_disk_menu(&mut frontend, disk_images, drive_index + 1)? {
+                    MenuOutcome::Quit => {
+                        break;
+                    }
+                    MenuOutcome::Skipped => {}
+                    MenuOutcome::Selected(path) => {
+                        disk_menu::load_selected(machine, drive_index, &path);
+                    }
+                }
+                last_frame.clear();
+            }
         }
         cpu.exec(machine, 17030);
         machine.render_sound();
@@ -305,8 +537,19 @@ fn main() {
 
     let display_available = env::var_os("DISPLAY").is_some();
     let use_x11 = opts.force_x11 || (!opts.force_terminal && display_available);
+    let disk_images = disk_menu::discover_disk_images();
+    let show_startup_menu = opts.disk1.is_none();
+    let ask_drive2 = opts.disk2.is_none();
     if use_x11 {
-        match run_x11(&mut machine, &mut cpu, opts.frames, opts.scale) {
+        match run_x11(
+            &mut machine,
+            &mut cpu,
+            opts.frames,
+            opts.scale,
+            &disk_images,
+            show_startup_menu,
+            ask_drive2,
+        ) {
             Ok(()) => return,
             Err(e) => {
                 eprintln!("X11 frontend failed: {e}");
@@ -318,7 +561,14 @@ fn main() {
         }
     }
 
-    if let Err(e) = run_interactive(&mut machine, &mut cpu, opts.frames) {
+    if let Err(e) = run_interactive(
+        &mut machine,
+        &mut cpu,
+        opts.frames,
+        &disk_images,
+        show_startup_menu,
+        ask_drive2,
+    ) {
         eprintln!("interactive terminal failed: {e}");
         eprintln!("Try --headless --cycles N to run without a terminal UI, or --x11 for a window.");
         std::process::exit(1);
