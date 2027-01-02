@@ -8,6 +8,7 @@ mod sound;
 mod terminal;
 mod video;
 mod x11_frontend;
+mod z80;
 
 use std::env;
 use std::fmt::Write as _;
@@ -21,6 +22,7 @@ use disk_menu::{DiskMenu, MenuInput, MenuKey, MenuOutcome};
 use machine::Machine;
 use terminal::RawTerminal;
 use x11_frontend::X11Frontend;
+use z80::Z80;
 
 struct Options {
     disk1: Option<PathBuf>,
@@ -128,18 +130,59 @@ fn load_disks(machine: &mut Machine, opts: &Options) {
     }
 }
 
-fn run_headless(machine: &mut Machine, cpu: &mut Cpu6502, mut cycles: u64) {
+/// Run up to `cycles` Apple II bus cycles on whichever CPU currently owns the
+/// bus, switching processors as the Z80 SoftCard slot-page flip-flop changes.
+fn exec_cycles(machine: &mut Machine, cpu: &mut Cpu6502, z80: &mut Z80, mut cycles: u64) {
+    while cycles > 0 {
+        if machine.z80_active {
+            // The SoftCard's Z80 runs at about twice the Apple II clock.
+            // Use short chunks so speaker timestamps and CPU switches stay
+            // responsive.
+            let budget = (cycles.saturating_mul(2)).min(512) as i32;
+            let ran = z80.exec(machine, budget);
+            if ran <= 0 {
+                break;
+            }
+            let ran = ran as u64;
+            let total_z80 = ran + machine.z80_cycle_residual;
+            let apple_cycles = total_z80 / 2;
+            machine.z80_cycle_residual = total_z80 % 2;
+            machine.cycles = machine.cycles.wrapping_add(apple_cycles);
+            cycles = cycles.saturating_sub(apple_cycles.max(1));
+        } else {
+            let ran = cpu.exec(machine, cycles.min(i32::MAX as u64) as i32);
+            if ran <= 0 {
+                break;
+            }
+            cycles = cycles.saturating_sub(ran as u64);
+        }
+    }
+}
+
+fn run_headless(machine: &mut Machine, cpu: &mut Cpu6502, z80: &mut Z80, mut cycles: u64) {
     cpu.reset(machine);
     while cycles > 0 {
-        let chunk = cycles.min(1_000_000) as i32;
-        cpu.exec(machine, chunk);
-        cycles -= chunk as u64;
+        let chunk = cycles.min(1_000_000);
+        exec_cycles(machine, cpu, z80, chunk);
+        cycles -= chunk;
     }
     print!("{}", video::screen_text(machine, true));
-    println!(
-        "PC=${:04X} A=${:02X} X=${:02X} Y=${:02X} SP=${:02X} P=${:02X}",
-        cpu.pc, cpu.a, cpu.x, cpu.y, cpu.sp, cpu.p
-    );
+    if machine.z80_active {
+        println!(
+            "Z80 PC=${:04X} A=${:02X} BC=${:04X} DE=${:04X} HL=${:04X} SP=${:04X}",
+            z80.pc(),
+            z80.a(),
+            z80.reg_word(z80::REG_BC),
+            z80.reg_word(z80::REG_DE),
+            z80.reg_word(z80::REG_HL),
+            z80.reg_word(z80::REG_SP)
+        );
+    } else {
+        println!(
+            "PC=${:04X} A=${:02X} X=${:02X} Y=${:02X} SP=${:02X} P=${:02X}",
+            cpu.pc, cpu.a, cpu.x, cpu.y, cpu.sp, cpu.p
+        );
+    }
 }
 
 fn handle_input(
@@ -337,6 +380,7 @@ fn x11_disk_menu(
 fn run_interactive(
     machine: &mut Machine,
     cpu: &mut Cpu6502,
+    z80: &mut Z80,
     max_frames: Option<u64>,
     disk_images: &[PathBuf],
     show_startup_menu: bool,
@@ -396,7 +440,7 @@ fn run_interactive(
         }
 
         // Apple II ~1.023 MHz / 60 Hz = ~17030 cycles per frame.
-        cpu.exec(machine, 17030);
+        exec_cycles(machine, cpu, z80, 17030);
         machine.render_sound();
         frame += 1;
 
@@ -432,6 +476,7 @@ fn run_interactive(
 fn run_x11(
     machine: &mut Machine,
     cpu: &mut Cpu6502,
+    z80: &mut Z80,
     max_frames: Option<u64>,
     scale: u32,
     disk_images: &[PathBuf],
@@ -489,7 +534,7 @@ fn run_x11(
                 last_frame.clear();
             }
         }
-        cpu.exec(machine, 17030);
+        exec_cycles(machine, cpu, z80, 17030);
         machine.render_sound();
         frame += 1;
 
@@ -529,9 +574,10 @@ fn main() {
     let mut machine = Machine::new();
     load_disks(&mut machine, &opts);
     let mut cpu = Cpu6502::new();
+    let mut z80 = Z80::new();
 
     if opts.headless {
-        run_headless(&mut machine, &mut cpu, opts.cycles);
+        run_headless(&mut machine, &mut cpu, &mut z80, opts.cycles);
         return;
     }
 
@@ -544,6 +590,7 @@ fn main() {
         match run_x11(
             &mut machine,
             &mut cpu,
+            &mut z80,
             opts.frames,
             opts.scale,
             &disk_images,
@@ -564,6 +611,7 @@ fn main() {
     if let Err(e) = run_interactive(
         &mut machine,
         &mut cpu,
+        &mut z80,
         opts.frames,
         &disk_images,
         show_startup_menu,

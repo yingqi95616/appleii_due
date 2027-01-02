@@ -31,7 +31,7 @@ reference, see [TECHNICAL.md](TECHNICAL.md).
 | Speaker | GPIO pin toggle | Timestamped $C030 toggles synthesized to ALSA/PulseAudio |
 | Joystick / buttons | Analog joysticks + 3 buttons | Not mapped to host input |
 | Disk write-back | Partial/incomplete (`drivesave()` broken) | In-memory only; not saved to host |
-| Z80 SoftCard | Incomplete stubs | Not implemented |
+| Z80 SoftCard | Incomplete stubs | Microsoft SoftCard in slot 3 (`z80emu` core), CP/M boot |
 | Quit / reset | F12 soft reset (reset key via USB) | Ctrl+] quits, F12 soft reset |
 
 ---
@@ -52,15 +52,22 @@ test_ram/
 │   ├── sound.ino             GPIO speaker toggle
 │   ├── AppleFont.c           8×8 Apple ][ font for UTFT
 │   ├── test_ram.h            stale read6502 prototype
-│   ├── macros.h              Z80-emulator leftovers (unused)
-│   ├── instructions.h        Z80-emulator leftovers (unused)
-│   ├── tables.h              Z80-emulator leftovers (unused)
+│   ├── macros.h              Z80-emulator headers (unused by Due sketch)
+│   ├── instructions.h        Z80-emulator headers (unused by Due sketch)
+│   ├── tables.h              Z80-emulator headers (unused by Due sketch)
 │   └── *~                    backup copies (ignored by build)
+│
+├── z80/                      Original z80emu sources (reference; Rust uses vendored copy)
+│   ├── z80emu.c / z80emu.h
+│   ├── z80config.h / z80user.h
+│   └── instructions.h / macros.h / tables.h
 │
 └── rust-apple2/
     ├── Cargo.toml            Rust package manifest
     ├── Cargo.lock            locked dependencies
     ├── README.md             Rust-port quick reference
+    ├── build.rs              Compiles `csrc/z80/z80emu.c` via the C compiler
+    ├── csrc/z80_glue.c       Bus-macro glue for the C Z80 core
     ├── apple2-rs             prebuilt x86-64 Linux executable
     ├── .cargo/config.toml    target-dir workaround for WSL 9p mounts
     ├── disks/
@@ -69,6 +76,7 @@ test_ram/
     └── src/
         ├── main.rs           CLI, dispatch loop, terminal/X11/headless frontends
         ├── cpu6502.rs        6502 CPU core
+        ├── z80.rs            Z80 SoftCard wrapper and Apple bus translation
         ├── machine.rs        Apple II memory map, soft switches, peripherals
         ├── video.rs          560×192 text/lores/hires framebuffer
         ├── sound.rs          Speaker toggle synthesis (ALSA / PulseAudio output)
@@ -246,8 +254,10 @@ above.
 
 ## Known limitations
 
-- **Z80 SoftCard:** not implemented. The Due sketch has incomplete stubs and the
-  Rust port leaves slot 4 empty.
+- **Z80 SoftCard:** the Rust port emulates a Microsoft SoftCard in slot 3 with
+  the bundled Lin Ke-Fong `z80emu` core (4-window Apple memory translation,
+  slot-page CPU handoff, CP/M 2.20 boot). The Due sketch still has incomplete
+  stubs, and Z80 IRQ/NMI sources are not modeled.
 - **Audio:** Due toggles speaker pin 8 directly; Rust mirrors the same
   `$C030` toggles and synthesizes them at 44.1 kHz to ALSA, with a built-in
   PulseAudio native-protocol fallback for systems (such as WSLg) where no ALSA
@@ -275,8 +285,9 @@ See [TECHNICAL.md](TECHNICAL.md) for details, root causes, and extension notes.
 
 - Original Arduino Due Apple II/II+ emulator by **Qi Ying**
   (`qi.ying@gmail.com`).
-- `z80emu` helper headers (`macros.h`, `instructions.h`, `tables.h`) by
-  **Lin Ke-Fong** — unused in the current 6502-only build.
+- `z80emu` Z80 CPU core and headers (`z80emu.c/h`, `z80config.h`,
+  `z80user.h`, `instructions.h`, `macros.h`, `tables.h`) by **Lin Ke-Fong** —
+  used by the Rust port's slot-3 Z80 SoftCard.
 - Hi-res artifact-color approach/table inspired by MAME's Apple II video
   implementation (BSD-3-Clause).
 - Apple II+ ROM, Disk II ROM, and `AppleFont` are from the original sketch.

@@ -45,6 +45,11 @@ pub struct Machine {
 
     // Monotonic CPU cycle clock, used to timestamp speaker transitions.
     pub cycles: u64,
+
+    // Microsoft SoftCard Z80 in slot 3.  The card is selected/deselected by
+    // any access to its slot ROM page ($C300-$C3FF), from either CPU.
+    pub z80_active: bool,
+    pub z80_cycle_residual: u64,
 }
 
 impl Machine {
@@ -71,6 +76,8 @@ impl Machine {
             speaker_toggles: 0,
             sound: Sound::new(),
             cycles: 0,
+            z80_active: false,
+            z80_cycle_residual: 0,
         }
     }
 
@@ -185,7 +192,7 @@ impl Machine {
                     0
                 }
             }
-            4 => 0, // Z80 card slot ($C400-$C4FF) is not implemented.
+            3 => 0, // Z80 SoftCard slot page ($C300-$C3FF): no onboard ROM.
             _ => 0,
         }
     }
@@ -248,6 +255,8 @@ impl Machine {
                 self.language_card_switch(addr);
                 self.curkey & 0x7F
             }
+            0x0B => 0, // Slot 3 I/O space ($C0B0-$C0BF): no card registers.
+
             0x0E => {
                 // $C0E0-$C0EF Disk II
                 if self.disk_card_present() { self.disk.read(addr) } else { 0 }
@@ -257,6 +266,13 @@ impl Machine {
     }
 
     fn write_io(&mut self, addr: u16, value: u8) {
+        // Z80 SoftCard in slot 3: any write to the card's slot ROM page
+        // ($C300-$C3FF from the 6502, or $E300-$E3FF from the Z80 through its
+        // I/O window) flips which CPU owns the bus.
+        if (0xC300..=0xC3FF).contains(&addr) {
+            self.z80_active = !self.z80_active;
+            return;
+        }
         match ((addr >> 4) & 0xFF) as u8 {
             0x01 => {
                 // Any write to $C01x clears the keyboard strobe.

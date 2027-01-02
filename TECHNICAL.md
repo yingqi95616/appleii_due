@@ -283,8 +283,10 @@ I/O page `$C000–$C0FF` is decoded by middle address bits
 | `$C064–$C067` | Paddles 0X/0Y/1X/1Y | Return `$80` until timeout else `$00` |
 | `$C070` | Paddle trigger | Resets paddle counters (Due also samples analog inputs) |
 | `$C080–$C08F` | Language Card | Bank/write controls |
+| `$C0B0–$C0BF` | Slot 3 I/O space | Returns 0; the SoftCard has no I/O registers |
 | `$C0E0–$C0EF` | Disk II controller (slot 6 I/O) | See section 6 |
-| `$C400–$C4FF` | Slot 4 (Z80 stub) | Reads 0, writes ignored in Rust; incomplete stub in Due |
+| `$C300–$C3FF` | Z80 SoftCard slot page (slot 3) | Reads 0; any write from either CPU flips bus ownership |
+| `$C400–$C4FF` | Slot 4 | Reads 0, writes ignored |
 | `$C600–$C6FF` | Disk II slot ROM | 256-byte Disk II boot ROM |
 
 ### 4.1 Display switch model difference
@@ -721,7 +723,9 @@ Both versions implement the same conversion from `disk.ino`:
 |---|---|---|
 | `src/main.rs` | CLI parsing, disk loading, headless/terminal/X11 loops, input mapping | `Options`, `USAGE`, `run_headless`, `handle_input`, `run_interactive`, `run_x11` |
 | `src/cpu6502.rs` | 6502 interpreter and flags | `Cpu6502`, `decode()` 151 official opcodes, `exec()`, `adc/sbc`, stack helpers |
-| `src/machine.rs` | Apple II bus and peripherals | `Machine`, `Bank`, `read/write`, `read_io/write_io`, display latches, language card, disk, paddles, speaker |
+| `src/machine.rs` | Apple II bus and peripherals | `Machine`, `Bank`, `read/write`, `read_io/write_io`, display latches, language card, disk, paddles, speaker, Z80 bus-ownership flag |
+| `src/z80.rs` | Z80 SoftCard wrapper | `Z80`, `translate()`, FFI bus callbacks, CPU-handoff tests |
+| `csrc/z80_glue.c`, `build.rs` | C Z80 core integration | Compiles `csrc/z80/z80emu.c` with Apple II bus macros |
 | `src/sound.rs` | Speaker audio output | `Sound` toggle queue, waveform synthesis, audio worker thread |
 | `src/pulse.rs` | PulseAudio fallback | Minimal native-protocol playback client over the PulseAudio Unix socket |
 | `src/disk_menu.rs` | Disk image picker | `disks/` discovery and shared menu selection state |
@@ -810,7 +814,7 @@ back, host gamepad) remain future work.
 
 ### 11.2 Rust port limitations
 
-- Z80 card pending; slot 4 reads 0.
+- Z80 SoftCard is fixed in slot 3; its IRQ/NMI lines are not wired to any source.
 - No audio output.
 - No host joystick/button mapping; paddles centered, buttons released.
 - Disk writes not persisted to host files; `.dsk`/`.po` only 143,360 bytes.
@@ -974,8 +978,9 @@ To finish SoftCard emulation in the Rust port:
 - Apple II+ ROM (`ROMD2F`) and Disk II ROM (`DISKIIROM`) embedded from the
   original sketch.
 - `AppleFont.c` 8×8 font data from the original project.
-- `z80emu` headers (`macros.h`, `instructions.h`, `tables.h`) — Lin Ke-Fong,
-  unused by the current 6502-only build.
+- `z80emu` Z80 CPU core and headers (`z80emu.c/h`, `z80config.h`,
+  `z80user.h`, `instructions.h`, `macros.h`, `tables.h`) — Lin Ke-Fong,
+  used by the Rust port's slot-3 SoftCard.
 - Hi-res artifact-color LUT and context-window technique adapted from MAME's
   Apple II video implementation (`artifact_color_lut`, BSD-3-Clause).
 - Historical disk images in `rust-apple2/disks/` come from the Asimov Apple II

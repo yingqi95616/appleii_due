@@ -82,12 +82,16 @@ cargo test
 | `video.ino` | `src/video.rs` | Text, lo-res, mixed, hi-res; 560x192 framebuffer with artifact-color decoding |
 | `../AppleFont.c` | `src/generated.rs` (`APPLE_FONT`) | 7x8 text glyphs for the pixel framebuffer |
 | `test_ram.ino` | `src/main.rs` | Reset/dispatch loop, disk loading, headless/interactive frontends |
+| `csrc/z80/z80emu.c` | `src/z80.rs` + `csrc/z80_glue.c` | Lin Ke-Fong Z80 core wrapped as a Microsoft SoftCard in slot 3 |
 | Embedded ROM/tables | `src/generated.rs` | Generated from `ROMD2F`, `DISKIIROM`, disk tables, and `ticktable` |
 
 ## Current limitations / intentional simplifications
 
-- **Z80 SoftCard** is not implemented (the Arduino code only had incomplete
-  stubs; the `Z80_ADDR` slot returns empty).
+- **Z80 SoftCard**: the Rust port emulates a Microsoft SoftCard in slot 3
+  using the `csrc/z80/z80emu.c` core (fixed four-window Apple memory translation,
+  slot-page CPU handoff at `$C300–$C3FF`/Z80 `$E300–$E3FF`, and ~2.044 MHz Z80
+  clock). CP/M 2.20 boots on it. The Arduino Due sketch still has incomplete
+  Z80 stubs, and Z80 IRQ/NMI sources are not wired up.
 - **Sound**: `$C030` accesses toggle the speaker just like `sound.ino` on the
   Due, and the toggle timeline is synthesized to 44.1 kHz audio. Output tries
   ALSA first (loaded dynamically via `dlopen`) and falls back to a minimal
@@ -113,9 +117,11 @@ cargo test
 
 ## Verification performed
 
-- `cargo test` passes DOS and ProDOS 6-and-2 sector conversion round-trip tests
-  and hi-res framebuffer artifact-color/mixed-mode tests.
+- `cargo test` passes DOS and ProDOS 6-and-2 sector conversion round-trip tests,
+  hi-res framebuffer artifact-color/mixed-mode tests, and Z80 SoftCard address
+  translation/CPU-handoff tests.
 - Headless boot reaches the Apple II+ Applesoft prompt (`APPLE ][` / `]`).
+- Headless boot of a CP/M 2.20 SoftCard disk reaches `APPLE ][ CP/M` / `A>`.
 - Interactive pty test: typing `PRINT 2+2` prints `4` on the emulated screen.
 - X11 window test: typing `HGR`, `HCOLOR=3`, `HPLOT 0,0 TO 279,191` via XTest
   visibly draws the diagonal hi-res line in the window.

@@ -285,6 +285,13 @@ impl Cpu6502 {
             self.step(op, m);
             self.clockgoal -= c;
             total += c;
+            if m.z80_active {
+                // A write to the SoftCard slot page handed the bus to the
+                // Z80. Stop after completing this instruction; the caller
+                // dispatches the remaining frame budget to the Z80.
+                self.clockgoal = 0;
+                break;
+            }
         }
         total
     }
