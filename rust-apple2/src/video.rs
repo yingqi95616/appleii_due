@@ -203,8 +203,7 @@ fn draw_menu_line(fb: &mut [Rgb], row: usize, text: &str, inverse: bool) {
             let base = y * FB_W + col * 14;
             for gx in 0..7 {
                 let on = (bits & (0x80 >> gx)) != 0;
-                let lit = on ^ inverse;
-                let color = if lit { fg } else { bg };
+                let color = if on { fg } else { bg };
                 let x = base + gx * 2;
                 fb[x] = color;
                 fb[x + 1] = color;
@@ -543,6 +542,20 @@ mod tests {
         let cells = render_cells(&m, false);
         assert!(cells[0].fg[1] > cells[0].fg[0]);
         assert_eq!(cells[0].bg, BLACK_RGB);
+    }
+
+    #[test]
+    fn disk_menu_selected_row_is_inverse() {
+        let rows = vec![" 1. A.DSK".to_string(), " 2. B.DSK".to_string()];
+        let fb = render_disk_menu("CHOOSE", &rows, 1);
+        // Entries start at row 2; row 3 is the selected second entry.
+        let unselected_bg = fb[2 * 8 * FB_W + 39 * 14];
+        let selected_bg = fb[3 * 8 * FB_W + 39 * 14];
+        assert_eq!(unselected_bg, BLACK_RGB);
+        assert_eq!(selected_bg, WHITE);
+        let selected_has_black_glyph = (3 * 8..4 * 8)
+            .any(|y| fb[y * FB_W..(y + 1) * FB_W].iter().any(|&p| p == BLACK_RGB));
+        assert!(selected_has_black_glyph);
     }
 
     #[test]
